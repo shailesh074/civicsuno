@@ -1,0 +1,29 @@
+# Keep the build context small and secret-free.
+.git
+.github
+.next
+node_modules
+coverage
+out
+build
+*.tsbuildinfo
+next-env.d.ts
+
+# Secrets and local settings — never sent to the Docker build
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.vercel
+.claude
+
+# Not needed to build or run the app
+pitch
+tests
+vitest.config.mts
+Dockerfile
+docker-compose.yml
+README.md
+npm-debug.log*
+.DS_Store

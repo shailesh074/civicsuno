@@ -74,10 +74,42 @@ Gemini via `@google/genai` · Supabase (PostgREST) · Vercel.
 Built with **Wispr Flow** as the team's voice-dictation tool for prompting and coding (it is a developer tool,
 not a runtime dependency of CivicSuno).
 
-## Local setup
+## Quick start with Docker (for evaluators)
+
+Requirements: Docker with Compose v2 (Docker Desktop on Windows/macOS) and internet access during the build
+(npm packages and Google Fonts are downloaded). **No API keys and no `.env` file are needed.**
 
 ```bash
-npm install
+git clone https://github.com/shailesh074/civicsuno.git
+cd civicsuno
+docker compose up --build
+```
+
+Open **http://localhost:3000**. To use another host port: `CIVICSUNO_PORT=8080 docker compose up --build`
+(PowerShell: `$env:CIVICSUNO_PORT=8080; docker compose up --build`). Stop with `Ctrl+C`, or
+`docker compose down` if started with `-d`.
+
+What you get without any keys:
+
+- The full app: home screen, voice/typed conversation, review, confirmation, simulated submission, My Complaints.
+- The assistant runs CivicSuno's **rule-based engine**, labelled in the UI as “Demo mode · rule-based (no AI)”.
+  `GET /api/assistant` returns `{"engine":"demo"}`.
+- Complaints are stored in the browser (localStorage); the submission is simulated and never sent to BBMP.
+
+Optional settings (see `.env.example`): create a `.env` file next to `docker-compose.yml`, or pass variables on the
+command line. `GEMINI_API_KEY` switches the assistant to Gemini (with automatic fallback to the rule engine);
+`SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` enable central storage.
+
+Voice notes: use Chrome or Edge. Browsers only allow the microphone on `https://` or `http://localhost`, so open the
+app as `localhost` on the machine running Docker. On another device via a LAN IP the microphone is blocked and the
+app falls back to the typing box.
+
+## Local setup (without Docker)
+
+Node.js 22 or newer (developed on Node 26; the Docker image uses Node 24).
+
+```bash
+npm ci
 cp .env.example .env.local   # optional: add GEMINI_API_KEY / Supabase
 npm run dev                  # http://localhost:3000
 ```
@@ -90,6 +122,7 @@ are shown as text and the UI says so.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
+| `CIVICSUNO_PORT` | No | Docker Compose host port. Default `3000` (maps `3000:3000`). |
 | `GEMINI_API_KEY` | No | Enables Gemini. Without it the rule-based demo engine runs (labelled “Demo mode”). |
 | `GEMINI_MODEL` | No | Defaults to `gemini-3.8-flash`. |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | No | Server-side only. Stores demo submissions. Run `supabase/schema.sql` first. Without them, records stay in the browser. |
@@ -102,8 +135,8 @@ read by client code; only `NEXT_PUBLIC_OFFICIAL_APP_URL` is public.
 
 ## Demo scope: simulated submission
 
-CivicSuno does **not** submit to BBMP. BBMP/GBA publish no authorised API for third-party grievance apps
-(investigated Nov 2026), so the demo ends with a clearly labelled simulated submission. The success screen and
+CivicSuno does **not** submit to BBMP. We found no published, authorised API for third-party grievance apps
+(searched Nov 2026; to be confirmed with BBMP IT), so the demo ends with a clearly labelled simulated submission. The success screen and
 My Complaints say "Simulated — not submitted to BBMP". An optional button opens the official
 [Namma Bengaluru (Sahaaya 2.0) app](https://play.google.com/store/apps/details?id=com.nammabengaluruNew.org).
 A real integration would need BBMP-authorised API access (contact listed on the app: dcio-it@bbmp.gov.in).
