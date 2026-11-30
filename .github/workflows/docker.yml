@@ -22,6 +22,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # Generates Next.js route types (e.g. LayoutProps) that tsc needs in a fresh checkout.
+      - run: npx next typegen
       - run: npx tsc --noEmit
       - run: npx eslint .
       - run: npm test -- --reporter=verbose
