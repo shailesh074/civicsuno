@@ -25,8 +25,8 @@ CivicSuno replaces the form with a conversation:
 | “ಬಿಟಿಎಂ ಎರಡನೇ ಹಂತ, ಬಸ್ ನಿಲ್ದಾಣದ ಹತ್ತಿರ” | Extracts *BTM Layout 2nd Stage* + landmark, asks about impact |
 | “ವಾಹನಗಳಿಗೆ ತೊಂದರೆ ಆಗುತ್ತಿದೆ” | Sets urgency, reads the complaint back, asks for a spoken “yes” |
 
-The citizen can correct any field, confirm, get a demo reference (`CS-DEMO-001`), copy the complaint text,
-and continue to the official platform to submit it.
+The citizen can correct any field, then explicitly submits a **demo complaint**. The submission is **simulated**: CivicSuno
+validates it on the server, de-duplicates it and returns a `CS-DEMO-XXXXXX` reference. **Nothing is sent to BBMP.**
 
 ## Features
 
@@ -54,9 +54,9 @@ VoiceAssistant (state machine)  ───── turns ─────►  ├─
   idle → listening → processing → asking_question   └─ complaint-engine: slot rules decide what's
   → awaiting_user_response → reviewing                 still missing (the model never decides readiness)
   → awaiting_confirmation → saved | error
-storage adapter ─────────── confirmed draft ─────► POST /api/complaints → Supabase REST (insert-only RLS)
+storage adapter ─────────── confirmed draft ─────► POST /api/complaints (simulated, idempotent) → Supabase if configured
   └─ localStorage (My complaints, always)
-Official handoff: link to the configured BBMP grievance URL (no API integration exists or is claimed)
+Submission is SIMULATED: no BBMP API integration exists or is claimed
 ```
 
 Key files:
@@ -92,24 +92,27 @@ are shown as text and the UI says so.
 | --- | --- | --- |
 | `GEMINI_API_KEY` | No | Enables Gemini. Without it the rule-based demo engine runs (labelled “Demo mode”). |
 | `GEMINI_MODEL` | No | Defaults to `gemini-3.8-flash`. |
-| `SUPABASE_URL`, `SUPABASE_KEY` | No | Server-side only. Stores confirmed drafts. Run `supabase/schema.sql` first. |
-| `NEXT_PUBLIC_OFFICIAL_GRIEVANCE_URL` | No | Official handoff destination. Defaults to `https://nammabengaluru.org.in/`. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | No | Server-side only. Stores demo submissions. Run `supabase/schema.sql` first. Without them, records stay in the browser. |
+| `NEXT_PUBLIC_OFFICIAL_APP_URL` | No | Optional link to the official BBMP app. |
 
 ### Deploying to Vercel
 
 Import the repo, add the variables above in Project → Settings → Environment Variables, deploy. No secrets are
-read by client code; only `NEXT_PUBLIC_OFFICIAL_GRIEVANCE_URL` is public.
+read by client code; only `NEXT_PUBLIC_OFFICIAL_APP_URL` is public.
 
-## Official handoff
+## Demo scope: simulated submission
 
-The intended destination is **BBMP Sahaaya 2.0**, which has been merged into the **Namma Bengaluru**
-platform. As of 30 Nov 2026, `https://nammabengaluru.org.in/` loads a Namma Bengaluru citizen login, and the
-legacy `bbmp.sahaaya.in` host presents a `*.nammabengaluru.org.in` certificate and fails in browsers. The
-destination is configurable because Greater Bengaluru Authority is consolidating grievance systems.
+CivicSuno does **not** submit to BBMP. BBMP/GBA publish no authorised API for third-party grievance apps
+(investigated Nov 2026), so the demo ends with a clearly labelled simulated submission. The success screen and
+My Complaints say "Simulated — not submitted to BBMP". An optional button opens the official
+[Namma Bengaluru (Sahaaya 2.0) app](https://play.google.com/store/apps/details?id=com.nammabengaluruNew.org).
+A real integration would need BBMP-authorised API access (contact listed on the app: dcio-it@bbmp.gov.in).
 
-CivicSuno **does not** submit to BBMP/GBA. No public third-party submission API is used or claimed. The citizen
-copies the prepared text and completes the submission on the official platform, which issues the official
-complaint number.
+## Tests
+
+```bash
+npm test     # vitest: engine + intent guard, Zod validation, submission idempotency, speech sessions, AI fallback
+```
 
 ## Limitations
 
@@ -120,7 +123,7 @@ complaint number.
   verbatim from the citizen's answer to the specific question asked. In demo mode descriptions stay in the
   language spoken (Gemini mode writes an English description for the official form).
 - No authentication: “My complaints” is per device. Photos never leave the device.
-- Demo references (`CS-DEMO-###`) are local counters, not official IDs.
+- Demo references (`CS-DEMO-XXXXXX`) are derived from the complaint ID; they are not official IDs.
 
 ## Safety
 

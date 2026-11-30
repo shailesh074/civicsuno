@@ -1,9 +1,9 @@
 "use client";
 import { useRef, useState } from "react";
-import { Camera, CheckCircle2, Loader2, MapPin, PencilLine, Square, Trash2, Volume2 } from "lucide-react";
+import { Camera, CheckCircle2, ExternalLink, Loader2, MapPin, PencilLine, Square, Trash2, Volume2 } from "lucide-react";
 import { CategoryBadge } from "@/components/complaints/CategoryIcon";
 import { MicButton } from "@/components/voice/MicButton";
-import { CATEGORIES, CATEGORY_LABELS } from "@/lib/constants";
+import { CATEGORIES, CATEGORY_LABELS, OFFICIAL_APP_URL } from "@/lib/constants";
 import { t } from "@/lib/i18n";
 import type { ComplaintDraft, Language, Urgency } from "@/types/complaint";
 
@@ -35,9 +35,12 @@ export function ComplaintReview({
   onReadAloud,
   onStopReading,
   voiceConfirm,
+  submitted,
 }: {
   draft: ComplaintDraft;
   lang: Language;
+  /** True once the demo submission succeeded (button shows "Demo complaint created"). */
+  submitted: boolean;
   onChange: (d: ComplaintDraft) => void;
   onConfirm: () => void;
   saving: boolean;
@@ -233,15 +236,31 @@ export function ComplaintReview({
         </div>
         <button
           onClick={confirm}
-          disabled={saving}
+          disabled={saving || submitted}
           className="flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-brand text-base font-semibold text-white shadow-float transition hover:bg-brand-600 active:scale-[0.99] disabled:opacity-70"
         >
           {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-          {t(lang, "confirm")}
+          {t(lang, submitted ? "demoCreatedBtn" : "submitDemo")}
         </button>
         {showErrors && errors.length > 0 && (
           <p className="text-center text-sm text-rose-600">Please fill the required fields before confirming.</p>
         )}
+
+        <div className="rounded-3xl bg-white p-4 text-sm text-slate-600 shadow-card ring-1 ring-line/60">
+          <p>{t(lang, "demoExplain")}</p>
+          {(
+
+            <a
+              href={OFFICIAL_APP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 flex min-h-11 items-center justify-center gap-2 rounded-2xl text-sm font-medium text-muted ring-1 ring-line transition hover:bg-mist hover:text-navy"
+            >
+              {t(lang, "openSahaaya")}
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          )}
+        </div>
 
         {voiceConfirm.supported && !editing && (
           <div className="mt-2 flex items-center gap-4 rounded-3xl bg-mist/70 p-4 ring-1 ring-brand/10">

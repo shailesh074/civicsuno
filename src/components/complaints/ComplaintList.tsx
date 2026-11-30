@@ -6,7 +6,7 @@ import { useApp } from "@/components/layout/AppProvider";
 import { ComplaintCard } from "@/components/complaints/ComplaintCard";
 import { useComplaints } from "@/hooks/useComplaints";
 import { officialText } from "@/lib/complaint-engine";
-import { OFFICIAL_GRIEVANCE_URL } from "@/lib/constants";
+import { OFFICIAL_APP_URL } from "@/lib/constants";
 import { t } from "@/lib/i18n";
 import { deleteComplaint } from "@/lib/storage";
 
@@ -21,8 +21,7 @@ export function ComplaintList() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-navy sm:text-3xl">{t(language, "navMine")}</h1>
           <p className="mt-1.5 max-w-lg text-sm text-muted">
-            Demo drafts saved with CivicSuno. These are not official BBMP complaints — file each one on the official
-            platform to get an official complaint number.
+            Demo complaints created with CivicSuno. These are simulated submissions — none has been sent to BBMP.
           </p>
         </div>
         <Link
@@ -45,7 +44,7 @@ export function ComplaintList() {
                 <button
                   onClick={async () => {
                     try {
-                      await navigator.clipboard.writeText(officialText(c, c.demoReferenceId));
+                      await navigator.clipboard.writeText(officialText(c, c.reference));
                       setCopied(c.id);
                       setTimeout(() => setCopied(null), 2000);
                     } catch {
@@ -58,16 +57,16 @@ export function ComplaintList() {
                   {copied === c.id ? t(language, "copied") : t(language, "copyText")}
                 </button>
                 <a
-                  href={OFFICIAL_GRIEVANCE_URL}
+                  href={OFFICIAL_APP_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1.5 font-medium text-brand"
                 >
-                  <ExternalLink className="h-4 w-4" /> Official platform
+                  <ExternalLink className="h-4 w-4" /> BBMP Sahaaya 2.0 app
                 </a>
                 <button
                   onClick={() => {
-                    if (confirm(`Delete demo draft ${c.demoReferenceId} from this device?`)) deleteComplaint(c.id);
+                    if (confirm(`Delete complaint ${c.reference} from this device?`)) deleteComplaint(c.id);
                   }}
                   className="ml-auto flex items-center gap-1.5 font-medium text-muted hover:text-rose-600"
                 >

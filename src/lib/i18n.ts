@@ -64,6 +64,15 @@ const en = {
   startOver: "Start over",
   replay: "Replay",
   required: "Required",
+  submitDemo: "Submit demo complaint",
+  demoCreatedBtn: "Demo complaint created",
+  demoCreatedTitle: "Demo complaint created successfully.",
+  simulatedNote: "Simulated submission — not sent to BBMP.",
+  statusSimulated: "Simulated — not submitted to BBMP",
+  openSahaaya: "Open official BBMP Sahaaya 2.0 app",
+  demoExplain:
+    "This demo saves your complaint in CivicSuno only. It is not sent to BBMP — real filing would need BBMP-authorised API access.",
+  heardAppend: "Added to what you said earlier",
 };
 
 type Dict = typeof en;
@@ -131,6 +140,15 @@ const kn: Partial<Dict> = {
   startOver: "ಮತ್ತೆ ಆರಂಭಿಸಿ",
   replay: "ಮತ್ತೆ ಕೇಳಿ",
   required: "ಅಗತ್ಯ",
+  submitDemo: "ಡೆಮೊ ದೂರು ಸಲ್ಲಿಸಿ",
+  demoCreatedBtn: "ಡೆಮೊ ದೂರು ರಚಿಸಲಾಗಿದೆ",
+  demoCreatedTitle: "ಡೆಮೊ ದೂರು ಯಶಸ್ವಿಯಾಗಿ ರಚಿಸಲಾಗಿದೆ.",
+  simulatedNote: "ಅನುಕರಿಸಿದ ಸಲ್ಲಿಕೆ — BBMP ಗೆ ಕಳುಹಿಸಿಲ್ಲ.",
+  statusSimulated: "ಅನುಕರಣೆ — BBMP ಗೆ ಸಲ್ಲಿಸಿಲ್ಲ",
+  openSahaaya: "ಅಧಿಕೃತ BBMP ಸಹಾಯ 2.0 ಆ್ಯಪ್ ತೆರೆಯಿರಿ",
+  demoExplain:
+    "ಈ ಡೆಮೊ ನಿಮ್ಮ ದೂರನ್ನು CivicSuno ನಲ್ಲಿ ಮಾತ್ರ ಉಳಿಸುತ್ತದೆ. ಇದು BBMP ಗೆ ಕಳುಹಿಸುವುದಿಲ್ಲ — ನಿಜವಾದ ಸಲ್ಲಿಕೆಗೆ BBMP ಅಧಿಕೃತ API ಪ್ರವೇಶ ಬೇಕು.",
+  heardAppend: "ನೀವು ಮೊದಲು ಹೇಳಿದ್ದಕ್ಕೆ ಸೇರಿಸಲಾಗಿದೆ",
 };
 
 const hi: Partial<Dict> = {
@@ -196,6 +214,15 @@ const hi: Partial<Dict> = {
   startOver: "फिर से शुरू करें",
   replay: "फिर सुनें",
   required: "ज़रूरी",
+  submitDemo: "डेमो शिकायत भेजें",
+  demoCreatedBtn: "डेमो शिकायत बन गई",
+  demoCreatedTitle: "डेमो शिकायत सफलतापूर्वक बन गई।",
+  simulatedNote: "सिम्युलेटेड सबमिशन — BBMP को नहीं भेजा गया।",
+  statusSimulated: "सिम्युलेटेड — BBMP को नहीं भेजा गया",
+  openSahaaya: "आधिकारिक BBMP सहाय 2.0 ऐप खोलें",
+  demoExplain:
+    "यह डेमो आपकी शिकायत केवल CivicSuno में सहेजता है। यह BBMP को नहीं भेजी जाती — असली दर्ज करने के लिए BBMP-अधिकृत API पहुँच चाहिए।",
+  heardAppend: "पहले कही बात में जोड़ा गया",
 };
 
 const dicts: Record<Language, Partial<Dict>> = { "en-IN": en, "kn-IN": kn, "hi-IN": hi };

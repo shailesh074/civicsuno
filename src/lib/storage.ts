@@ -1,39 +1,47 @@
 "use client";
 /**
- * Storage adapter. Every confirmed draft is kept on this device (so "My complaints" works
- * without accounts) and, when Supabase is configured on the server, also stored there.
+ * Client side of the simulated submission. The server validates and de-duplicates; this device
+ * keeps the citizen's copy so "My complaints" works without accounts (photos never leave it).
  */
+import type { ConfirmedComplaint } from "@/lib/schemas";
 import type { ComplaintDraft, SavedComplaint } from "@/types/complaint";
 
 const KEY = "civicsuno:complaints";
-const COUNTER = "civicsuno:refCounter";
 const EVENT = "civicsuno:complaints-changed";
+
+/** Upgrade records saved by v1 (demoReferenceId / draft_saved). */
+function normalize(raw: Record<string, unknown>): SavedComplaint {
+  const c = raw as Partial<SavedComplaint> & { demoReferenceId?: string };
+  return {
+    ...(c as SavedComplaint),
+    reference: c.reference ?? c.demoReferenceId ?? "CS-DEMO",
+    status: "simulated_submission",
+    confirmedAt: c.confirmedAt ?? c.createdAt ?? new Date(0).toISOString(),
+    storedIn: c.storedIn ?? "this_device",
+  };
+}
 
 function read(): SavedComplaint[] {
   try {
     const raw = localStorage.getItem(KEY);
-    const list = raw ? (JSON.parse(raw) as SavedComplaint[]) : [];
-    return Array.isArray(list) ? list : [];
+    const list = raw ? (JSON.parse(raw) as Record<string, unknown>[]) : [];
+    return Array.isArray(list) ? list.map(normalize) : [];
   } catch {
     return [];
   }
 }
 
 function write(list: SavedComplaint[]): boolean {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(list));
-    window.dispatchEvent(new Event(EVENT));
-    return true;
-  } catch {
-    // Most likely quota exceeded by photos: retry without them.
+  for (const l of [list, list.map((c) => ({ ...c, photo: null }))]) {
     try {
-      localStorage.setItem(KEY, JSON.stringify(list.map((c) => ({ ...c, photo: null }))));
+      localStorage.setItem(KEY, JSON.stringify(l));
       window.dispatchEvent(new Event(EVENT));
       return true;
     } catch {
-      return false;
+      /* quota (photos): retry without them */
     }
   }
+  return false;
 }
 
 let cache: { raw: string | null; list: SavedComplaint[] } = { raw: null, list: [] };
@@ -62,53 +70,49 @@ export function subscribeComplaints(cb: () => void): () => void {
   };
 }
 
-function nextReference(): string {
-  let n = 0;
-  try {
-    n = Number(localStorage.getItem(COUNTER) || "0");
-  } catch {
-    /* ignore */
-  }
-  n = (Number.isFinite(n) ? n : 0) + 1;
-  try {
-    localStorage.setItem(COUNTER, String(n));
-  } catch {
-    /* ignore */
-  }
-  return `CS-DEMO-${String(n).padStart(3, "0")}`;
+export function toConfirmed(draft: ComplaintDraft, id: string, confirmedAt: string): ConfirmedComplaint {
+  return {
+    id,
+    intent: "civic_complaint",
+    category: draft.category!,
+    description: (draft.description ?? "").trim(),
+    city: "Bengaluru",
+    locality: (draft.locality ?? "").trim(),
+    landmark: draft.landmark?.trim() || null,
+    latitude: draft.latitude,
+    longitude: draft.longitude,
+    urgency: draft.urgency,
+    language: draft.language,
+    confirmed: true,
+    confirmedAt,
+  };
 }
 
-/** Saves a confirmed draft. `id` doubles as an idempotency key against double submits. */
-export async function saveComplaint(draft: ComplaintDraft, id: string): Promise<SavedComplaint> {
+export class SubmitError extends Error {}
+
+/**
+ * Create the demo submission. `id` is the idempotency key: double clicks and retries return the
+ * same record. Throws SubmitError (with a user-facing message) when nothing was created.
+ */
+export async function submitDemoComplaint(draft: ComplaintDraft, id: string, confirmedAt: string): Promise<SavedComplaint> {
   const existing = getComplaints().find((c) => c.id === id);
   if (existing) return existing;
 
-  const complaint: SavedComplaint = {
-    ...draft,
-    id,
-    demoReferenceId: nextReference(),
-    status: "draft_saved",
-    createdAt: new Date().toISOString(),
-    storedIn: "this_device",
-  };
-
+  let res: Response;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { photo, ...withoutPhoto } = complaint;
-    const res = await fetch("/api/complaints", {
+    res = await fetch("/api/complaints", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(withoutPhoto),
+      body: JSON.stringify(toConfirmed(draft, id, confirmedAt)),
     });
-    if (res.ok) {
-      const data = (await res.json()) as { storedIn?: string };
-      if (data.storedIn === "supabase") complaint.storedIn = "supabase";
-    }
   } catch {
-    /* offline: keep it on the device */
+    throw new SubmitError("Couldn't reach CivicSuno. Check your connection and try again — nothing was created.");
   }
+  const data = (await res.json().catch(() => ({}))) as { complaint?: SavedComplaint; error?: string };
+  if (!res.ok || !data.complaint) throw new SubmitError(data.error ?? `Submission failed (${res.status}). Please try again.`);
 
-  write([complaint, ...getComplaints()]);
+  const complaint: SavedComplaint = { ...data.complaint, photo: draft.photo };
+  write([complaint, ...getComplaints().filter((c) => c.id !== id)]);
   return complaint;
 }
 

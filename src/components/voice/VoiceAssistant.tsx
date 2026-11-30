@@ -14,7 +14,7 @@ import { buildSummary, detectYesNo, greetingFor, PHRASES } from "@/lib/complaint
 import { CATEGORY_LABELS, emptyDraft, LANGUAGES } from "@/lib/constants";
 import { t } from "@/lib/i18n";
 import type { RecognitionErrorKind } from "@/lib/speech";
-import { saveComplaint } from "@/lib/storage";
+import { SubmitError, submitDemoComplaint } from "@/lib/storage";
 import type {
   AskableField,
   AssistantResponse,
@@ -31,11 +31,11 @@ type Status =
   | "idle"
   | "listening"
   | "processing"
-  | "asking_question"
-  | "awaiting_user_response"
-  | "reviewing"
-  | "awaiting_confirmation"
-  | "saved"
+  | "awaiting_response"
+  | "speaking"
+  | "awaiting_user_confirmation"
+  | "saving"
+  | "submitted"
   | "error";
 type Phase = "conversation" | "review" | "saved";
 type Purpose = "answer" | "confirm";
@@ -61,6 +61,16 @@ function recognitionMessage(kind: RecognitionErrorKind, lang: Language): string 
   }
 }
 
+const normText = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** True when the recogniser most likely picked up the assistant's own spoken reply. */
+function isEcho(heard: string, lastAssistant: string): boolean {
+  const h = normText(heard);
+  const a = normText(lastAssistant);
+  if (h.length < 12 || !a) return false;
+  return a.includes(h) || h.includes(a.slice(0, Math.min(40, a.length)));
+}
+
 export function VoiceAssistant() {
   const app = useApp();
   const lang = app.language;
@@ -73,7 +83,7 @@ export function VoiceAssistant() {
   const [draft, setDraft] = useState<ComplaintDraft>(() => emptyDraft(lang));
   const [asked, setAsked] = useState<AskableField[]>([]);
   const [lastAsked, setLastAsked] = useState<AskableField | null>(null);
-  const [heard, setHeard] = useState<{ text: string; confidence: number | null } | null>(null);
+  const [heard, setHeard] = useState<{ text: string; confidence: number | null; appended: boolean } | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [mode, setMode] = useState<EngineMode | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -82,30 +92,33 @@ export function VoiceAssistant() {
   const [typed, setTyped] = useState("");
   const [handsFree, setHandsFree] = useState(true);
   const [saved, setSaved] = useState<SavedComplaint | null>(null);
-  const [saving, setSaving] = useState(false);
   const [confirmHeard, setConfirmHeard] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
 
   const gen = useRef(0); // bumps on reset; stale async flows check it and bail
   const interrupted = useRef(false);
   const savingRef = useRef(false);
+  const silentRetries = useRef(0);
   const complaintId = useRef("");
   const scroller = useRef<HTMLDivElement>(null);
 
   // Latest values for async flows.
-  const latest = useRef({ lang, draft, turns, asked, lastAsked, handsFree, phase, typing });
+  const latest = useRef({ lang, draft, turns, asked, lastAsked, handsFree, phase, typing, heard });
   useEffect(() => {
-    latest.current = { lang, draft, turns, asked, lastAsked, handsFree, phase, typing };
+    latest.current = { lang, draft, turns, asked, lastAsked, handsFree, phase, typing, heard };
   });
 
   // ------------------------------------------------------------------ speech helpers
+  /** Speak, with the mic off. Resolves true if it finished without being interrupted. */
   const say = useCallback(
     async (text: string) => {
+      rec.abort(); // never listen while the assistant is talking
       interrupted.current = false;
+      setStatus("speaking");
       await tts.speak(text, latest.current.lang);
       return !interrupted.current;
     },
-    [tts],
+    [rec, tts],
   );
 
   const stopSpeaking = useCallback(() => {
@@ -125,11 +138,9 @@ export function VoiceAssistant() {
       interrupted.current = true;
       tts.stop();
       setProblem(null);
-      if (purpose === "answer") {
-        setHeard(null);
-        setCountdown(null);
-        setStatus("listening");
-      } else setConfirmHeard(null);
+      setCountdown(null); // keep any unsent transcript; new speech is appended to it
+      if (purpose === "answer") setStatus("listening");
+      else setConfirmHeard(null);
       rec.start(latest.current.lang, (text, conf) => onHeardRef.current(text, conf, purpose));
     },
     [rec, tts],
@@ -143,6 +154,7 @@ export function VoiceAssistant() {
       rec.abort();
       tts.stop();
       savingRef.current = false;
+      silentRetries.current = 0;
       const d: ComplaintDraft = {
         ...emptyDraft(L.lang),
         category,
@@ -161,14 +173,12 @@ export function VoiceAssistant() {
       setProblem(null);
       setNotice(null);
       setSaved(null);
-      setSaving(false);
       setTyped("");
       setStatus("idle");
       if (!autostart) return;
-      setStatus("asking_question");
       const finished = await say(greet);
       if (gen.current !== my) return;
-      setStatus("awaiting_user_response");
+      setStatus("awaiting_response");
       if (finished) listen("answer");
     },
     [app.coords, app.locality, listen, rec, say, tts],
@@ -177,10 +187,9 @@ export function VoiceAssistant() {
   const readBack = useCallback(
     async (d: ComplaintDraft, summary: string | null, my: number) => {
       const L = latest.current;
-      setStatus("reviewing");
       const finished = await say(`${summary ?? buildSummary(d, L.lang)} ${PHRASES.confirmPrompt[L.lang]}`);
       if (gen.current !== my || latest.current.phase !== "review") return;
-      setStatus("awaiting_confirmation");
+      setStatus("awaiting_user_confirmation");
       if (finished && latest.current.handsFree && rec.supported) listen("confirm");
     },
     [listen, rec.supported, say],
@@ -196,6 +205,8 @@ export function VoiceAssistant() {
       setCountdown(null);
       setTyped("");
       setProblem(null);
+      silentRetries.current = 0;
+      // Append: the whole conversation is kept and sent with every turn.
       const newTurns: ChatTurn[] = [...L.turns, { role: "user", text }];
       setTurns(newTurns);
       setStatus("processing");
@@ -219,7 +230,7 @@ export function VoiceAssistant() {
       } catch {
         if (gen.current !== my) return;
         setTurns(L.turns);
-        setHeard({ text, confidence: null });
+        setHeard({ text, confidence: null, appended: false });
         setStatus("error");
         setProblem(
           navigator.onLine
@@ -230,6 +241,7 @@ export function VoiceAssistant() {
       }
       if (gen.current !== my) return;
 
+      // Off-topic / unclear replies come back with the draft unchanged.
       const nextDraft: ComplaintDraft = {
         ...data.draft,
         photo: L.draft.photo,
@@ -244,72 +256,90 @@ export function VoiceAssistant() {
       setTurns([...newTurns, { role: "assistant", text: data.reply }]);
 
       if (data.intent === "cancel") {
-        setStatus("asking_question");
         await say(data.reply);
         if (gen.current === my) void begin(null, false);
         return;
       }
 
       if (data.ready) {
-        setStatus("asking_question");
         const finished = await say(data.reply);
         if (gen.current !== my) return;
         complaintId.current = crypto.randomUUID();
         setPhase("review");
         latest.current.phase = "review";
         if (finished) await readBack(nextDraft, data.summary, my);
-        else setStatus("awaiting_confirmation");
+        else setStatus("awaiting_user_confirmation");
         return;
       }
 
-      setStatus("asking_question");
       const finished = await say(data.reply);
       if (gen.current !== my || latest.current.phase !== "conversation") return;
-      setStatus("awaiting_user_response");
+      setStatus("awaiting_response");
       if (finished && latest.current.handsFree && !latest.current.typing && rec.supported) listen("answer");
     },
     [begin, listen, readBack, rec.supported, say],
   );
 
-  const confirmSave = useCallback(async () => {
+  const confirmSubmit = useCallback(async () => {
     const d = latest.current.draft;
-    if (savingRef.current || reviewErrors(d).length) return;
+    if (savingRef.current || reviewErrors(d).length) return; // duplicate-click guard
     savingRef.current = true;
-    setSaving(true);
+    setStatus("saving");
+    setProblem(null);
     rec.abort();
     stopSpeaking();
-    const s = await saveComplaint(d, complaintId.current || crypto.randomUUID());
-    setSaved(s);
-    setSaving(false);
-    setPhase("saved");
-    setStatus("saved");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    void say(`${t(latest.current.lang, "savedTitle")} ${t(latest.current.lang, "demoRefNote")}`);
+    try {
+      const s = await submitDemoComplaint(d, complaintId.current || crypto.randomUUID(), new Date().toISOString());
+      setSaved(s);
+      setStatus("submitted");
+      await new Promise((r) => setTimeout(r, 900)); // let the "Demo complaint created" button register
+      setPhase("saved");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      void say(`${t(latest.current.lang, "demoCreatedTitle")} ${t(latest.current.lang, "simulatedNote")}`);
+    } catch (e) {
+      savingRef.current = false; // same id on retry → still exactly one record
+      setStatus("error");
+      setProblem(e instanceof SubmitError ? e.message : "Something went wrong. Please try again.");
+    }
   }, [rec, say, stopSpeaking]);
 
   // What to do with recognised speech.
   useEffect(() => {
     onHeardRef.current = (text, conf, purpose) => {
       const L = latest.current;
+      const lastAssistant = [...L.turns].reverse().find((x) => x.role === "assistant")?.text ?? "";
       if (purpose === "confirm") {
-        if (!text) return setProblem(null);
+        if (!text) return setStatus("awaiting_user_confirmation");
         setConfirmHeard(text);
         const yn = detectYesNo(text);
-        if (yn === "yes") void confirmSave();
-        else if (yn === "no") setProblem("Okay — tap “Edit details” to change anything, then confirm.");
-        else setProblem("I didn't catch a yes or no. Tap the mic and say “yes” to confirm, or use the buttons.");
+        if (yn === "yes") void confirmSubmit();
+        else if (yn === "no") setProblem("Okay — tap “Edit details” to change anything, then submit.");
+        else setProblem("I didn't catch a yes or no. Tap the mic and say “yes”, or use the buttons.");
         return;
       }
       if (!text) {
-        setStatus("awaiting_user_response");
-        setProblem(t(L.lang, "tapToReply") + " — I didn't hear anything that time.");
+        // The session ended without speech. In hands-free mode, give it one more chance.
+        if (L.handsFree && silentRetries.current < 1 && !L.heard) {
+          silentRetries.current++;
+          listen("answer");
+          return;
+        }
+        setStatus("awaiting_response");
+        setProblem("I didn't hear anything that time. Tap the mic and speak, or type below.");
         return;
       }
-      setHeard({ text, confidence: conf });
-      setStatus("awaiting_user_response");
+      if (isEcho(text, lastAssistant)) {
+        setStatus("awaiting_response");
+        setProblem(PHRASES.echo[L.lang]);
+        return;
+      }
+      // Append to an unsent transcript instead of replacing it.
+      const prev = L.heard?.text.trim();
+      setHeard({ text: prev ? `${prev} ${text}` : text, confidence: conf, appended: Boolean(prev) });
+      setStatus("awaiting_response");
       setCountdown(conf !== null && conf < LOW_CONFIDENCE ? null : AUTO_SEND_SECONDS);
     };
-  }, [confirmSave]);
+  }, [confirmSubmit, listen]);
 
   // Visible auto-send countdown; editing the text cancels it.
   useEffect(() => {
@@ -332,14 +362,14 @@ export function VoiceAssistant() {
     if (latest.current.phase === "review") {
       setProblem(
         rec.error === "not-allowed"
-          ? "Microphone access is blocked, so voice confirmation is off. Use the Confirm button below."
-          : "Voice confirmation didn't work this time. Use the Confirm button below.",
+          ? "Microphone access is blocked, so voice confirmation is off. Use the Submit button below."
+          : "Voice confirmation didn't work this time. Use the Submit button below.",
       );
       return;
     }
     setProblem(recognitionMessage(rec.error, lang));
     if (rec.error !== "network") setTyping(true);
-    setStatus((s) => (s === "listening" ? "error" : s));
+    setStatus("error");
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [rec.error, lang]);
 
@@ -383,7 +413,8 @@ export function VoiceAssistant() {
 
   // ------------------------------------------------------------------ UI handlers
   function onMic() {
-    if (rec.listening) return rec.stop();
+    if (rec.listening) return rec.stop(); // manual stop: deliver what was heard
+    silentRetries.current = 1; // a manual tap is not auto-retried
     listen("answer");
   }
 
@@ -396,7 +427,7 @@ export function VoiceAssistant() {
         : "idle";
 
   const statusLabel =
-    status === "listening" || rec.listening
+    rec.listening
       ? t(lang, "listening")
       : status === "processing"
         ? t(lang, "processing")
@@ -430,19 +461,24 @@ export function VoiceAssistant() {
             stopSpeaking();
             rec.abort();
             setPhase("conversation");
-            setStatus("awaiting_user_response");
+            setStatus("awaiting_response");
           }}
           className="mb-4 text-sm font-medium text-muted hover:text-navy"
         >
           ← Back to conversation
         </button>
-        {problem && <Banner tone="warn">{problem}</Banner>}
+        {problem && (
+          <div className="mb-4">
+            <Banner tone="warn">{problem}</Banner>
+          </div>
+        )}
         <ComplaintReview
           draft={draft}
           lang={lang}
           onChange={setDraft}
-          onConfirm={() => void confirmSave()}
-          saving={saving}
+          onConfirm={() => void confirmSubmit()}
+          saving={status === "saving"}
+          submitted={status === "submitted"}
           reading={tts.speaking}
           onReadAloud={() => void say(`${buildSummary(draft, lang)} ${PHRASES.confirmPrompt[lang]}`)}
           onStopReading={stopSpeaking}
@@ -463,7 +499,7 @@ export function VoiceAssistant() {
       <section className="flex min-h-[calc(100dvh-9rem)] flex-col overflow-hidden rounded-[28px] bg-white shadow-card ring-1 ring-line/60 lg:min-h-[640px]">
         {/* top bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5" data-status={status}>
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 rec.listening ? "animate-pulse bg-rose-500" : status === "processing" ? "animate-pulse bg-amber-400" : tts.speaking ? "bg-brand" : "bg-slate-300"
@@ -506,7 +542,7 @@ export function VoiceAssistant() {
           ))}
           {rec.listening && (
             <div className="flex justify-end">
-              <div className="max-w-[85%] rounded-3xl rounded-br-lg bg-mist px-4 py-3 text-[15px] text-navy/70 italic">
+              <div className="max-w-[85%] rounded-3xl rounded-br-lg bg-mist px-4 py-3 text-[15px] italic text-navy/70">
                 {rec.interim || t(lang, "listening")}
               </div>
             </div>
@@ -536,15 +572,19 @@ export function VoiceAssistant() {
           {heard && !rec.listening && (
             <div className="mb-4 rounded-2xl bg-canvas p-3 ring-1 ring-line">
               <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-muted">
-                <span>{t(lang, "weHeard")}</span>
+                <span>
+                  {t(lang, "weHeard")}
+                  {heard.appended && <span className="ml-1 text-brand">· {t(lang, "heardAppend")}</span>}
+                </span>
                 {heard.confidence != null && <span>{Math.round(heard.confidence * 100)}% confidence</span>}
               </div>
               <textarea
                 value={heard.text}
+                aria-label={t(lang, "weHeard")}
                 onFocus={() => setCountdown(null)}
                 onChange={(e) => {
                   setCountdown(null);
-                  setHeard({ text: e.target.value, confidence: heard.confidence });
+                  setHeard({ ...heard, text: e.target.value });
                 }}
                 rows={2}
                 className="w-full resize-none bg-transparent text-[15px] text-navy outline-none"
@@ -559,7 +599,7 @@ export function VoiceAssistant() {
                 </span>
                 <button
                   onClick={() => void send(heard.text, lowConf)}
-                  disabled={!heard.text.trim()}
+                  disabled={!heard.text.trim() || status === "processing"}
                   className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-brand px-4 text-sm font-semibold text-white disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" /> {t(lang, "send")}
@@ -651,7 +691,7 @@ export function VoiceAssistant() {
 function Bubble({ turn }: { turn: ChatTurn }) {
   if (turn.role === "assistant")
     return (
-      <div className="flex animate-fade-up items-start gap-2.5">
+      <div className="flex animate-fade-up items-start gap-2.5" data-role="assistant">
         <LogoMark className="mt-0.5 h-7 w-7 shrink-0" />
         <div className="max-w-[85%] rounded-3xl rounded-tl-lg bg-canvas px-4 py-3 text-[15px] leading-relaxed text-navy ring-1 ring-line/70">
           {turn.text}
@@ -659,7 +699,7 @@ function Bubble({ turn }: { turn: ChatTurn }) {
       </div>
     );
   return (
-    <div className="flex animate-fade-up justify-end">
+    <div className="flex animate-fade-up justify-end" data-role="user">
       <div className="max-w-[85%] rounded-3xl rounded-br-lg bg-brand px-4 py-3 text-[15px] leading-relaxed text-white">
         {turn.text}
       </div>
@@ -692,7 +732,7 @@ function ModeBadge({ mode }: { mode: EngineMode | null }) {
       title={ai ? "Replies generated by Gemini" : "Rule-based demo engine — no AI model is used"}
     >
       {ai && <Sparkles className="h-3 w-3" />}
-      {ai ? "Gemini AI" : mode === "demo_fallback" ? "Fallback · rule-based" : "Demo mode · rule-based"}
+      {ai ? "Gemini AI" : mode === "demo_fallback" ? "AI unavailable · rule-based fallback" : "Demo mode · rule-based (no AI)"}
     </span>
   );
 }
@@ -720,12 +760,12 @@ function ExtractionPanel({
     {
       key: "urgency",
       label: t(lang, "fUrgency"),
-      value:
-        draft.urgency === "high" ? t(lang, "urgHigh") : draft.urgency === "normal" ? t(lang, "urgNormal") : null,
+      value: draft.urgency === "high" ? t(lang, "urgHigh") : draft.urgency === "normal" ? t(lang, "urgNormal") : null,
     },
   ];
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { photo, ...json } = draft;
+  const missing = rows.filter((r) => !r.value && r.key !== "urgency").map((r) => r.key);
 
   return (
     <div className="rounded-3xl bg-white p-4 shadow-card ring-1 ring-line/60">
@@ -758,7 +798,7 @@ function ExtractionPanel({
       <details className="mt-4 rounded-2xl bg-canvas ring-1 ring-line/70">
         <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted">Structured data (JSON)</summary>
         <pre className="max-h-64 overflow-auto px-3 pb-3 text-[11px] leading-relaxed text-slate-700">
-          {JSON.stringify({ ...json, status: "collecting" }, null, 2)}
+          {JSON.stringify({ intent: draft.category ? "civic_complaint" : null, ...json, missing_fields: missing }, null, 2)}
         </pre>
       </details>
     </div>

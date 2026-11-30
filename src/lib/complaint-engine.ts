@@ -52,9 +52,27 @@ const Q: Record<"category" | "locality" | "landmark" | "both" | "urgencyRoad" | 
 };
 
 export const PHRASES: Record<
-  "greeting" | "greetingCategory" | "ready" | "didntCatch" | "cancel" | "confirmPrompt" | "notUnderstood",
+  | "greeting"
+  | "greetingCategory"
+  | "ready"
+  | "didntCatch"
+  | "cancel"
+  | "confirmPrompt"
+  | "notUnderstood"
+  | "offTopic"
+  | "echo",
   L
 > = {
+  offTopic: {
+    "en-IN": "This application helps report civic problems. Please describe an issue in your area.",
+    "kn-IN": "ಈ ಅಪ್ಲಿಕೇಶನ್ ನಾಗರಿಕ ಸಮಸ್ಯೆಗಳನ್ನು ತಿಳಿಸಲು ಮಾತ್ರ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಪ್ರದೇಶದ ಸಮಸ್ಯೆಯನ್ನು ವಿವರಿಸಿ.",
+    "hi-IN": "यह ऐप नागरिक समस्याओं की शिकायत के लिए है। कृपया अपने इलाके की कोई समस्या बताइए।",
+  },
+  echo: {
+    "en-IN": "That sounded like my own voice. Please say your answer again.",
+    "kn-IN": "ಅದು ನನ್ನದೇ ಧ್ವನಿಯಂತೆ ಕೇಳಿಸಿತು. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಉತ್ತರವನ್ನು ಮತ್ತೆ ಹೇಳಿ.",
+    "hi-IN": "वह मेरी ही आवाज़ जैसा लगा। कृपया अपना जवाब फिर से बोलिए।",
+  },
   greeting: {
     "en-IN": "Hi! Tell me what problem you've noticed and where. Just speak naturally.",
     "kn-IN": "ನಮಸ್ಕಾರ! ನೀವು ಗಮನಿಸಿದ ಸಮಸ್ಯೆ ಏನು, ಎಲ್ಲಿ ಎಂದು ಸಹಜವಾಗಿ ಹೇಳಿ.",
@@ -86,9 +104,9 @@ export const PHRASES: Record<
     "hi-IN": "ठीक है, यह शिकायत रद्द कर दी। कुछ भी सहेजा नहीं गया।",
   },
   confirmPrompt: {
-    "en-IN": "Shall I save this complaint draft? Say yes to confirm, or tap Edit details.",
-    "kn-IN": "ಈ ದೂರಿನ ಕರಡನ್ನು ಉಳಿಸಲೇ? ದೃಢೀಕರಿಸಲು ಹೌದು ಎನ್ನಿ, ಅಥವಾ ವಿವರ ತಿದ್ದಿ ಒತ್ತಿ.",
-    "hi-IN": "क्या मैं यह शिकायत ड्राफ़्ट सहेज दूँ? पुष्टि के लिए हाँ कहें, या विवरण बदलें दबाएँ।",
+    "en-IN": "Your complaint is ready. Shall I submit it as a demo complaint? This is a simulation and will not reach BBMP. Say yes to submit, or tap Edit details.",
+    "kn-IN": "ನಿಮ್ಮ ದೂರು ಸಿದ್ಧವಾಗಿದೆ. ಇದನ್ನು ಡೆಮೊ ದೂರಾಗಿ ಸಲ್ಲಿಸಲೇ? ಇದು ಅನುಕರಣೆ ಮಾತ್ರ, BBMP ಗೆ ತಲುಪುವುದಿಲ್ಲ. ಸಲ್ಲಿಸಲು ಹೌದು ಎನ್ನಿ, ಅಥವಾ ವಿವರ ತಿದ್ದಿ ಒತ್ತಿ.",
+    "hi-IN": "आपकी शिकायत तैयार है। क्या मैं इसे डेमो शिकायत के रूप में भेज दूँ? यह सिर्फ़ सिमुलेशन है, BBMP तक नहीं पहुँचेगी। भेजने के लिए हाँ कहें, या विवरण बदलें दबाएँ।",
   },
 };
 
@@ -137,6 +155,32 @@ export function finalize(
   },
 ): AssistantResponse {
   const lang = req.language;
+
+  // Unrelated or meaningless input must never touch complaint data.
+  if (opts.intent === "off_topic" || opts.intent === "unclear") {
+    const untouched = req.draft;
+    const pending = req.lastAsked && req.lastAsked !== "category" ? req.lastAsked : null;
+    const base =
+      opts.intent === "off_topic"
+        ? PHRASES.offTopic[lang]
+        : opts.modelReply?.trim() ||
+          (pending || req.lowConfidence ? PHRASES.didntCatch[lang] : PHRASES.notUnderstood[lang]);
+    const reply =
+      opts.intent === "off_topic" && pending ? `${base} ${questionFor(pending, untouched, lang)}` : base;
+    return {
+      reply,
+      draft: untouched,
+      missing: missingFields(untouched, req.askedFields),
+      nextField: req.lastAsked,
+      askedFields: req.askedFields,
+      ready: false,
+      intent: opts.intent,
+      mode: opts.mode,
+      summary: null,
+      notice: opts.notice ?? null,
+    };
+  }
+
   if (opts.intent === "cancel") {
     return {
       reply: PHRASES.cancel[lang],
@@ -162,9 +206,7 @@ export function finalize(
       opts.modelReply?.trim() ||
       ((req.lastAsked && req.lastAsked !== "category") || req.lowConfidence
         ? PHRASES.didntCatch[lang]
-        : false
-          ? PHRASES.didntCatch[lang]
-          : PHRASES.notUnderstood[lang]);
+        : PHRASES.notUnderstood[lang]);
   } else if (ready) {
     reply = PHRASES.ready[lang];
   } else {
@@ -231,7 +273,6 @@ const CATEGORY_KEYWORDS: [Category, string[]][] = [
   ["streetlight", ["streetlight", "street light", "street lamp", "lamp post", "light not working", "lights not working", "ಬೀದಿ ದೀಪ", "ದೀಪ", "ಲೈಟ್", "स्ट्रीट लाइट", "स्ट्रीटलाइट", "बत्ती", "लाइट", "batti"]],
   ["drainage", ["drain", "drainage", "sewage", "sewer", "manhole", "gutter", "overflow", "ಚರಂಡಿ", "ಒಳಚರಂಡಿ", "ಮ್ಯಾನ್‌ಹೋಲ್", "नाली", "नाला", "सीवर", "गटर", "naali", "nala", "charandi"]],
   ["water_leakage", ["leak", "leakage", "leaking", "pipe burst", "burst pipe", "water pipe", "water supply", "ಸೋರಿಕೆ", "ಸೋರುತ್ತ", "ಪೈಪ್", "रिसाव", "लीक", "पाइप", "पानी बह"]],
-  ["public_infrastructure", ["footpath", "pavement", "sidewalk", "bench", "signboard", "railing", "bus shelter", "bus stop shelter", "ಫುಟ್‌ಪಾತ್", "ಪಾದಚಾರಿ", "फुटपाथ", "फ़ुटपाथ"]],
 ];
 
 const LOCALITIES: [string, string[]][] = [
@@ -373,23 +414,67 @@ function stripLeadIn(s: string): string {
     .trim();
 }
 
+// ---------------------------------------------------------------- intent guards
+
+const OFF_TOPIC_WORDS = [
+  "joke", "jokes", "weather", "forecast", "temperature", "cricket", "ipl", "match score", "movie", "film",
+  "song", "music", "sing", "news", "recipe", "cook", "who are you", "your name", "how are you", "what time",
+  "date today", "story", "poem", "translate", "capital of", "stock", "share price", "bitcoin", "horoscope",
+  "homework", "chatgpt", "mausam", "chutkula", "gaana",
+  "ಜೋಕ್", "ಹವಾಮಾನ", "ಹಾಡು", "ಸಿನಿಮಾ", "ಕ್ರಿಕೆಟ್", "ಕಥೆ", "ನಿನ್ನ ಹೆಸರು", "ನಿಮ್ಮ ಹೆಸರು", "ಸುದ್ದಿ", "ತಮಾಷೆ",
+  "चुटकुला", "जोक", "मौसम", "गाना", "फिल्म", "फ़िल्म", "क्रिकेट", "कहानी", "खबर", "ख़बर", "समाचार", "तुम्हारा नाम", "आपका नाम",
+];
+const FILLER_ONLY = /^(hi|hello|hey|hii+|ok|okay|hmm+|uh+|um+|what|huh|sorry|pardon|test(ing)?|mic test|ನಮಸ್ಕಾರ|ಹಲೋ|ಏನು|नमस्ते|हेलो|हैलो|क्या)[\s.!?।,]*$/i;
+
+/** Letters in any script; ignores punctuation, digits and emoji. */
+function letterCount(text: string): number {
+  return (text.match(/\p{L}/gu) ?? []).length;
+}
+
+/** True for content that is not about a civic problem (jokes, weather, chit-chat…). */
+export function detectOffTopic(text: string): boolean {
+  const n = norm(text);
+  if (!hasAny(n, OFF_TOPIC_WORDS)) return false;
+  // "near the movie theatre" or "garbage behind the cricket ground" are still civic.
+  return !detectCategory(text) && !detectLocality(text) && !detectLandmark(text);
+}
+
+/** Rejects empty, filler-only or garbled speech results. */
+export function isMeaningful(text: string): boolean {
+  const t = text.trim();
+  if (letterCount(t) < 2 || FILLER_ONLY.test(t)) return false;
+  const chars = t.replace(/\s/g, "");
+  const top = Math.max(...[...new Set(chars)].map((c) => chars.split(c).length - 1));
+  return top / chars.length < 0.6;
+}
+
+/** A description good enough to file: real words, not chit-chat. Used by server-side validation. */
+export function isMeaningfulDescription(text: string | null | undefined): boolean {
+  if (!text) return false;
+  const t = text.trim();
+  const words = t.split(/\s+/).filter(Boolean).length;
+  return isMeaningful(t) && letterCount(t) >= 6 && (words >= 2 || letterCount(t) >= 10) && !detectOffTopic(t);
+}
+
 /** Rule-based extraction. Only ever copies the citizen's own words into fields. */
 export function runDemoEngine(req: AssistantRequest, mode: "demo" | "demo_fallback", notice: string | null): AssistantResponse {
   const draft: ComplaintDraft = { ...req.draft, language: req.language };
   const last = [...req.turns].reverse().find((t) => t.role === "user")?.text.trim() ?? "";
 
-  if (!last) return finalize(req, draft, { mode, intent: "unclear", needsClarification: true, notice });
+  if (!last || !isMeaningful(last)) return finalize(req, draft, { mode, intent: "unclear", notice });
 
   const n = norm(last);
   if (hasAny(n, CANCEL_WORDS) && n.trim().split(" ").length <= 5) {
     return finalize(req, draft, { mode, intent: "cancel", notice });
   }
+  if (detectOffTopic(last)) return finalize(req, draft, { mode, intent: "off_topic", notice });
 
   const yn = detectYesNo(last);
   const category = detectCategory(last);
   if (category && (!draft.category || req.lastAsked === "category")) draft.category = category;
   const answeringDetail = req.lastAsked === "locality" || req.lastAsked === "landmark" || req.lastAsked === "urgency";
-  const describes = !!category || (!!draft.category && !answeringDetail);
+  // With a category preselected from the home screen, the first real sentence is the description.
+  const describes = !!category || (!!draft.category && !answeringDetail && isMeaningfulDescription(last));
   if (describes && !draft.description) draft.description = last;
 
   const locality = detectLocality(last);
@@ -424,11 +509,9 @@ export function runDemoEngine(req: AssistantRequest, mode: "demo" | "demo_fallba
 
   const gotSomething = describes || locality || landmark || urgency || answeringDetail;
 
-  if (!gotSomething) {
-    return finalize(req, draft, { mode, intent: "unclear", needsClarification: true, notice });
+  // Nothing civic was said and no complaint is in progress: change nothing.
+  if (!gotSomething || (!draft.description && draft.category === null)) {
+    return finalize(req, req.draft, { mode, intent: "unclear", notice });
   }
-  if (!draft.description && draft.category === null) {
-    return finalize(req, draft, { mode, intent: "unclear", needsClarification: true, notice });
-  }
-  return finalize(req, draft, { mode, intent: "report", notice });
+  return finalize(req, draft, { mode, intent: "civic_complaint", notice });
 }

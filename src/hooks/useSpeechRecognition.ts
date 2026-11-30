@@ -1,21 +1,33 @@
 "use client";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { createWebSpeechRecognizer, type RecognitionErrorKind, type SpeechRecognizer } from "@/lib/speech";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  createWebSpeechRecognizer,
+  isSpeechRecognitionSupported,
+  type RecognitionErrorKind,
+  type SpeechRecognizer,
+} from "@/lib/speech";
 import type { Language } from "@/types/complaint";
 
 const noop = () => () => {};
 
-// One recognizer per page: browsers allow only one active recognition session anyway.
-let shared: SpeechRecognizer | null = null;
-function getRecognizer(): SpeechRecognizer | null {
-  if (typeof window === "undefined") return null;
-  return (shared ??= createWebSpeechRecognizer());
-}
-
+/**
+ * React wrapper around the speech service. The recognizer lives in a persistent ref for the
+ * lifetime of the component; every start() gets a token and state updates from any older
+ * session are ignored, so a stale `onEnd` can never flip `listening` off mid-turn.
+ */
 export function useSpeechRecognition() {
+  const recognizerRef = useRef<SpeechRecognizer | null>(null);
+  const token = useRef(0);
+
+  const getRecognizer = useCallback(() => {
+    if (typeof window === "undefined") return null;
+    if (recognizerRef.current == null) recognizerRef.current = createWebSpeechRecognizer();
+    return recognizerRef.current;
+  }, []);
+
   const supported = useSyncExternalStore(
     noop,
-    () => getRecognizer()?.isSupported() ?? false,
+    isSpeechRecognitionSupported,
     () => true, // assume supported during SSR to avoid a flash of the fallback UI
   );
 
@@ -24,33 +36,44 @@ export function useSpeechRecognition() {
   const [interim, setInterim] = useState("");
   const [error, setError] = useState<RecognitionErrorKind | null>(null);
 
-  useEffect(() => () => getRecognizer()?.abort(), []);
+  useEffect(() => () => recognizerRef.current?.abort(), []);
 
-  const start = useCallback((lang: Language, onResult: (text: string, confidence: number | null) => void) => {
-    const r = getRecognizer();
-    if (!r) return;
-    setError(null);
-    setInterim("");
-    setHearing(false);
-    setListening(true);
-    r.start(lang, {
-      onSpeech: () => setHearing(true),
-      onInterim: (t) => {
-        setHearing(true);
-        setInterim(t);
-      },
-      onFinal: (text, conf) => onResult(text, conf),
-      onError: (kind) => setError(kind),
-      onEnd: () => {
-        setListening(false);
-        setHearing(false);
-      },
-    });
-  }, []);
+  const start = useCallback(
+    (lang: Language, onResult: (text: string, confidence: number | null) => void) => {
+      const r = getRecognizer();
+      if (!r) return;
+      const my = ++token.current;
+      const mine = () => token.current === my;
+      setError(null);
+      setInterim("");
+      setHearing(false);
+      setListening(true);
+      r.start(lang, {
+        onSpeech: () => mine() && setHearing(true),
+        onInterim: (t) => {
+          if (!mine()) return;
+          setHearing(true);
+          setInterim(t);
+        },
+        onFinal: (text, conf) => {
+          if (mine()) onResult(text, conf);
+        },
+        onError: (kind) => mine() && setError(kind),
+        onEnd: () => {
+          if (!mine()) return;
+          setListening(false);
+          setHearing(false);
+          setInterim("");
+        },
+      });
+    },
+    [getRecognizer],
+  );
 
-  const stop = useCallback(() => getRecognizer()?.stop(), []);
+  const stop = useCallback(() => recognizerRef.current?.stop(), []);
   const abort = useCallback(() => {
-    getRecognizer()?.abort();
+    token.current++;
+    recognizerRef.current?.abort();
     setListening(false);
     setHearing(false);
     setInterim("");

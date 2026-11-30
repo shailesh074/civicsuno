@@ -86,6 +86,11 @@ export function useSpeechSynthesis() {
           synth.speak(u);
         });
       }
+      // Echo guard: never hand the mic back while audio may still be playing.
+      for (let i = 0; i < 20 && synth.speaking && runId.current === id; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await new Promise((r) => setTimeout(r, 300));
       if (runId.current === id) setSpeaking(false);
     },
     [supported, voices],
