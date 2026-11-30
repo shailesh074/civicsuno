@@ -1,0 +1,22 @@
+# CivicSuno — run with:  docker compose up --build
+# Then open http://localhost:3000  (change the host port with CIVICSUNO_PORT=8080).
+# No API keys are required. Every variable below is optional and defaults to empty,
+# so a missing .env file never stops the app from starting.
+services:
+  civicsuno:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_OFFICIAL_APP_URL: ${NEXT_PUBLIC_OFFICIAL_APP_URL:-}
+    image: civicsuno:local
+    container_name: civicsuno
+    ports:
+      - "${CIVICSUNO_PORT:-3000}:3000"
+    environment:
+      # Optional: enables Gemini. Empty = labelled rule-based engine ("Demo mode · rule-based (no AI)").
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      # Optional: central storage. Empty = complaints kept in the user's browser.
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+    restart: unless-stopped
